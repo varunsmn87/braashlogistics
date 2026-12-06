@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Container Load Planner v2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: exact, calm engineering tool
+   IDEA: an engineering datasheet for a container stuffing plan
+   PICTURE: live side + top elevations of the container, blocks coloured by carton
+   COLOUR and TYPE: cobalt title strip, white sheet, pale zones; Space Grotesk + Inter
+   LAYOUT: strip, result figures + elevations, carton table, settings, loading sequence */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0a0d18);--ink:light-dark(#10131a,#e8ebf5);--mute:light-dark(#5a6275,#9aa3b8);--zone:light-dark(#eef2ff,#141a2e);--line:light-dark(#d5dcef,#273050);--co:#1240e0;--bad:light-dark(#c1121f,#ff6b6b);--ok:light-dark(#0b7a3e,#5fd39a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600}
+h2{font-size:20px;margin:0 0 12px}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px);max-width:1320px;margin:0 auto}
+.fig{position:relative;min-height:200px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}
+input,select,button{font:inherit;font-size:16px;color:inherit}
+input{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;width:100%;min-height:40px}
+input:focus-visible,button:focus-visible{outline:2px solid var(--co);outline-offset:1px}
+button{cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--zone);padding:8px 12px;min-height:40px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+.strip{background:var(--co);color:#fff}
+.strip .band{padding-block:18px;display:flex;flex-wrap:wrap;gap:6px 24px;align-items:baseline;justify-content:space-between}
+.strip h1{margin:0;font-size:clamp(24px,3.4vw,34px);line-height:1.1}
+.strip p{margin:0;opacity:.88;font-size:14px}
+.ctl{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:flex-start;padding-bottom:0}
+.seg{display:flex;flex-wrap:wrap;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:var(--bg);padding:8px 14px;border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}.seg button[aria-pressed=true]{background:var(--co);color:#fff}
+.ctl label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.ctl .hint{font-size:13px;color:var(--mute);margin-top:4px;max-width:46ch}
+#status{font-size:13px;color:var(--mute);margin-left:auto;align-self:center;max-width:42ch}
+#status b{color:var(--ink)}
+.top{display:grid;grid-template-columns:minmax(0,330px) minmax(0,1fr);gap:24px}
+@media(max-width:880px){.top{grid-template-columns:minmax(0,1fr)}}
+.kpis{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-content:start}
+.kpi{background:var(--zone);border-radius:8px;padding:10px 14px}
+.kpi b{display:block;font:600 clamp(19px,2.2vw,24px)/1.15 "Space Grotesk",sans-serif}
+.kpi span{font-size:13px;color:var(--mute)}
+.kpi.big{grid-column:1/-1}.kpi.big b{font-size:clamp(38px,5.5vw,54px)}
+.meter{height:6px;background:var(--line);border-radius:3px;margin-top:8px;overflow:hidden}.meter i{display:block;height:100%;background:var(--co)}
+.feas{grid-column:1/-1;display:grid;gap:8px}
+.badge{display:grid;gap:2px;border-radius:8px;padding:10px 14px;border:2px solid var(--line);font-size:14px}
+.badge strong{font:600 15px "Space Grotesk",sans-serif;white-space:nowrap}
+.badge.ok{border-color:var(--ok)}.badge.ok strong{color:var(--ok)}
+.badge.bad{border-color:var(--bad)}.badge.bad strong{color:var(--bad)}
+.badge.unk{border-color:#d19a00}.badge.unk strong{color:#b38300}
+.views{display:grid;gap:8px;align-content:start}
+.views .cap{font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between}
+#side,#plan{min-height:160px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}
+.sw{width:14px;height:14px;border-radius:3px;display:inline-block;vertical-align:-2px}
+</style>
+<header class="strip"><div class="band"><h1>Container load planner</h1><p>Version 2.2 · finds the best arrangement it can by searching thousands of layouts. It is not a proven optimum.</p></div></header>
+
+<section class="band ctl">
+  <div><label>Loading strategy</label><div class="seg" id="segS"><button data-v="density">Maximum density</button><button data-v="balanced">Balanced</button><button data-v="simple">Simple</button></div><div class="hint" id="hintS"></div></div>
+  <div><label>Optimise for</label><div class="seg" id="segO"><button data-v="volume">Volume utilisation</button><button data-v="count">Carton count</button></div><div class="hint" id="hintO"></div></div>
+  <div><label>Search depth</label><div class="seg" id="segD"><button data-v="quick">Quick</button><button data-v="extended">Extended</button><button data-v="deep">Deep</button></div><div class="hint" id="hintD"></div></div>
+  <div id="status" aria-live="polite">Searching…</div>
+</section>
+
+<section class="band top">
+  <div class="kpis">
+    <div class="kpi big"><b id="kUtil">–</b><span>container volume utilisation</span><div class="meter"><i id="mUtil"></i></div></div>
+    <div class="kpi"><b id="kTot">–</b><span id="kTotS">cartons loaded</span></div>
+    <div class="kpi"><b id="kExtra">–</b><span>additional cartons added</span></div>
+    <div class="kpi"><b id="kOcc">–</b><span>occupied volume</span></div>
+    <div class="kpi"><b id="kRem">–</b><span>remaining volume</span></div>
+    <div class="kpi"><b id="kBlk">–</b><span>loading blocks</span></div>
+    <div class="kpi"><b id="kLen">–</b><span>floor length used</span></div>
+    <div class="kpi"><b id="kKg">–</b><span>cargo weight / limit</span><div class="meter"><i id="mKg"></i></div></div>
+    <div class="kpi"><b id="kCog">–</b><span id="kCogS">centre of gravity offset</span></div>
+    <div class="feas"><div class="badge" id="bGeo"><strong>–</strong><span></span></div><div class="badge" id="bOp"><strong>–</strong><span></span></div></div>
+  </div>
+  <div class="views">
+    <div class="cap"><span>Side view: front wall at left, door at right (blue line)</span><span id="dimS"></span></div>
+    <div class="fig" id="side"><svg id="sSide" role="img" aria-label="Side view of the load"></svg></div>
+    <div class="cap"><span>Top view</span><span id="dimT"></span></div>
+    <div class="fig" id="plan"><svg id="sPlan" role="img" aria-label="Top view of the load"></svg></div>
+    <div class="legend" id="legend"></div>
+  </div>
+</section>
+
+
+<style>
+#cmp td.n,#cmp th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#cmp tr.on td{background:var(--zone)}#cmp tr.on td:first-child{box-shadow:inset 4px 0 0 var(--co)}
+#cmp td b{font-family:"Space Grotesk",sans-serif}
+.pend #cmp,.pend #seq,.pend .views svg{opacity:.35}
+.ok-t{color:var(--ok)}.bad-t{color:var(--bad)}.unk-t{color:#b38300}
+</style>
+<section class="band" style="padding-top:0">
+  <h2>Compare the three strategies</h2>
+  <div class="scroll"><table id="cmp"><thead><tr><th>Strategy</th><th class="n">Cartons</th><th class="n">Extra added</th><th class="n">Utilisation</th><th class="n">Loading blocks</th><th class="n">Floor length</th><th class="n">CoG offset</th><th>Checks</th><th></th></tr></thead><tbody></tbody></table></div>
+  <p class="note">All three come from the same search. Fewer loading blocks means quicker, simpler loading. Switching strategy only changes which layout is shown, so there's no new search.</p>
+</section>
+<style>
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{font-size:13px;color:var(--mute);font-weight:500;text-align:left;padding:6px;border-bottom:2px solid var(--line);vertical-align:bottom}
+td{padding:6px;border-bottom:1px solid var(--line);vertical-align:middle}
+#cart input{min-width:62px}#cart td.nm input{min-width:120px}
+#cart input.q{font-weight:600;border-color:var(--co)}
+#cart input[aria-invalid=true]{border-color:var(--bad);background:light-dark(#fff0f0,#2a1015)}
+th.grp{color:var(--co);font-weight:600}
+.res{white-space:nowrap}.res b{font:600 22px "Space Grotesk",sans-serif}
+.res small{display:block;color:var(--mute);font-size:13px}
+.res.bad b,.res.bad small{color:var(--bad)}.res.plus b{color:var(--ok)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.note{font-size:13px;color:var(--mute);margin:10px 0 0;max-width:86ch}
+.sample{font-size:13px;color:#b38300;margin:0 0 10px}
+input[type=checkbox]{width:22px;height:22px;min-height:0}
+#inErr{margin:10px 0 0;padding:0;list-style:none;color:var(--bad);font-size:14px}
+@media(max-width:940px){#cart thead{display:none}#cart tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:12px 0;border-bottom:1px solid var(--line)}#cart td{border:0;padding:0}#cart td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute)}#cart td.nm{grid-column:span 2}#cart td.res{grid-column:1/-1}}
+</style>
+<section class="band">
+  <h2>Cartons</h2>
+  <p class="sample" id="sampleNote">Sample data: your 1,222-carton shipment, plus 100 extra cartons per size as illustrative stock. Replace the extras with what's actually available.</p>
+  <div class="scroll"><table id="cart"><thead><tr><th></th><th>Carton name</th><th>Length cm</th><th>Width cm</th><th>Height cm</th><th>kg / carton</th><th>This side up</th><th>Max stack</th><th class="grp">Minimum required</th><th class="grp">Extra stock available</th><th class="grp">Optimised load</th><th></th></tr></thead><tbody></tbody></table></div>
+  <ul id="inErr"></ul>
+  <div class="row"><button id="add">+ Add carton size</button><button id="clrX">Set all extra stock to 0</button><button id="clrM">Clear minimums</button><button id="reset">Restore sample data</button></div>
+  <p class="note"><b>Minimum required</b> cartons are always loaded first. Cartons from <b>extra stock</b> are then chosen jointly, across all sizes, to fill the remaining space as well as possible. <b>Optimised load</b> is the total of each size in the best layout found. To find the most a container can take of one size, give only that size a large extra stock (for example 9999). Leave <b>kg</b> blank if unknown: the payload limit is then not enforced for that size, and the plan is marked as not operationally verified.</p>
+</section>
+
+<style>
+.checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}
+@media(max-width:760px){.checks{grid-template-columns:minmax(0,1fr)}}
+.checks ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.checks li{padding:8px 12px;border-radius:6px;background:var(--zone);font-size:14px;border-left:4px solid var(--ok)}
+.checks li.bad{border-color:var(--bad)}.checks li.unk{border-color:#d19a00}
+.checks h3{font:600 16px "Space Grotesk",sans-serif;margin:0 0 4px}
+.checks p{font-size:13px;color:var(--mute);margin:0 0 10px}
+</style>
+<section class="band">
+  <h2>Feasibility checks</h2>
+  <div class="checks">
+    <div><h3>Geometric feasibility</h3><p>Does the layout physically fit? Every placed carton is checked independently after the search.</p><ul id="cGeo"></ul></div>
+    <div><h3>Basic operational checks</h3><p>Covers payload, centre of gravity and the door opening only. Axle loads, floor loading, carton crush strength and cargo securing are <b>not</b> modelled, so check these separately before shipping.</p><ul id="cOp"></ul></div>
+  </div>
+</section>
+
+
+<style>
+.saves{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.saves label{font-size:13px;color:var(--mute);display:grid;gap:4px;flex:1 1 200px}
+.saves select{font:inherit;font-size:16px;min-height:40px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--bg);color:var(--ink);width:100%}
+#ioTxt{width:100%;min-height:110px;margin-top:10px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;display:none;border:1px solid var(--line);border-radius:6px;padding:10px;background:var(--bg);color:var(--ink)}
+#saveMsg{font-size:14px;margin-top:8px;min-height:1.4em}
+</style>
+<section class="band">
+  <h2>Saved shipments</h2>
+  <div class="saves">
+    <label>Name this shipment<input id="svName" placeholder="e.g. Customer X, 12 Dec"></label><button class="btnP" id="svSave">Save</button>
+    <label>Saved in this browser<select id="svList"></select></label><button id="svLoad">Load</button><button id="svDel">Delete</button>
+  </div>
+  <div class="row"><button id="exDl">Download as file</button><button id="exCopy">Copy as text</button><label class="btnlike" style="display:inline-flex;align-items:center;gap:6px"><button id="imFileBtn" type="button">Open a file…</button><input type="file" id="imFile" accept=".json,application/json,text/plain" hidden></label><button id="imPaste">Paste text to import</button></div>
+  <textarea id="ioTxt" aria-label="Shipment data as text"></textarea>
+  <div id="saveMsg" aria-live="polite"></div>
+  <p class="note">A saved shipment keeps the cartons, quantities, container and settings. Saves stay in this browser on this device only. To move a shipment to another device or person, download it as a file (or copy it as text) and open it there.</p>
+</section>
+<style>
+.set{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:12px}
+.set label{font-size:13px;color:var(--mute);display:grid;gap:4px}
+.set input[aria-invalid=true]{border-color:var(--bad)}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+</style>
+<section class="band" style="background:var(--zone);max-width:none"><div style="max-width:1240px;margin:0 auto">
+  <h2>Container and loading rules</h2>
+  <div class="presets"><button data-p="u">Your 20′ (from your sheet)</button><button data-p="20">Standard 20′</button><button data-p="40">Standard 40′</button><button data-p="hc">40′ high cube</button></div>
+  <div class="set" id="set"></div>
+  <p class="note">The figures behind the standard 20′, 40′ and 40′ high-cube buttons are typical, so check them against the actual container's door plate. <b>Clearance</b> is taken off the length, width and height to allow for bulging cartons. In the <b>door zone</b>, the last stretch of floor by the doors, cartons are only stacked as high as the door opening. Leave <b>Max cargo</b> blank only if it's unknown: no weight limit is then applied, and the operational checks stay incomplete. <b>Centre of gravity limit</b> is how far the load's centre may sit from the middle of the container lengthwise. Sideways, it must stay within 5% of the width.</p>
+</div></section>
+
+<style>
+#seq td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.seqhead{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px}
+.seqhead h2{margin:0}
+.btnP{background:var(--co);color:#fff;border-color:var(--co)}
+#planTxt{width:100%;min-height:160px;margin-top:10px;font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;display:none;border:1px solid var(--line);border-radius:6px;padding:10px;background:var(--bg);color:var(--ink)}
+details{margin-top:18px;font-size:14px}details summary{cursor:pointer;color:var(--co);font-weight:500}
+</style>
+<section class="band">
+  <div class="seqhead"><h2>Loading sequence (front wall to door)</h2><div class="row" style="margin:0"><button class="btnP" id="copy">Copy loading plan</button><button id="showTxt">Show as text</button></div></div>
+  <div class="scroll"><table id="seq"><thead><tr><th>#</th><th>Carton</th><th>Position (cm from front wall)</th><th>Deep × across × high</th><th>Placed as L × W × H</th><th style="text-align:right">Cartons</th></tr></thead><tbody></tbody></table></div>
+  <textarea id="planTxt" readonly aria-label="Loading plan as text"></textarea>
+  <p class="note">Positions are measured lengthwise from the front wall and sideways from the left wall, both including half the clearance. Heights are measured from the container floor, and all the vertical clearance is left at the top. The layouts are built from rectangular blocks of identical cartons. The page tries every loading order of the required sizes (or 400 to 5,000 sampled orders when there are more than six sizes, depending on search depth), using four block-selection rules for each order. Extended and Deep searches add a second space-filling rule and randomised restarts. Every layout is tried both with sizes mixed freely and with each size kept together, and the best one for each strategy is kept. This finds the best feasible arrangement among the layouts tried, not a mathematically proven global optimum: experienced loaders may fit a few more cartons by hand.</p>
+  <details><summary>For developers: adding freight revenue or customer priority later</summary>
+  <p class="note">The packing engine (the <code>CLP</code> object in this page's script) never reads freight or priority directly. It asks the active objective for each carton size's value per carton, through <code>OBJECTIVES[key].unit(t)</code>, and maximises the total. To optimise revenue, add a "freight per carton" column and an objective <code>revenue:{unit:t=&gt;t.rate}</code>. Customer priority can be a hard constraint (put the priority cartons in Minimum required) or a soft one (a value multiplier inside <code>unit</code>). Extra carton fields are passed through untouched, so neither change needs edits to the packing or validation code.</p></details>
+</section>
+<script id="eng">
+/* Container Load Planner v2.1 – packing engine.
+   Pure functions, no DOM: runs in the page and in a Web Worker.
+   Extension points for later versions:
+   - OBJECTIVES: add e.g. revenue:{unit:t=>t.rate} – the packer only ever asks for unit(t).
+   - Carton fields are passed through untouched, so t.rate / t.priority / t.customer can be added freely.
+   - Customer priority: give min quantities (hard) or put priority into unit(t) (soft). */
+var CLP=(function(){
+const OBJECTIVES={
+  volume:{label:'Volume utilisation',unit:t=>t.l*t.w*t.h},
+  count:{label:'Carton count',unit:()=>1}
+  // revenue:{label:'Freight revenue',unit:t=>t.rate||0}
+};
+const STRATEGIES={density:'Maximum density',balanced:'Balanced',simple:'Simple'};
+// Search depth: more space-ordering rules, randomised restarts and loading orders as depth grows.
+const DEPTHS={quick:{label:'Quick',budget:2500,orders:400,space:['xzy'],seeds:0},
+  extended:{label:'Extended',budget:10000,orders:1500,space:['xzy','xyz'],seeds:3},
+  deep:{label:'Deep',budget:30000,orders:5000,space:['xzy','xyz'],seeds:12}};
+const SORT={xzy:(a,b)=>a.x-b.x||a.z-b.z||a.y-b.y,xyz:(a,b)=>a.x-b.x||a.y-b.y||a.z-b.z};
+const EPS=1e-6;
+function orients(t){
+  const d=[t.l,t.w,t.h],out=[],seen={};
+  const P=t.upright?[[0,1,2],[1,0,2]]:[[0,1,2],[1,0,2],[0,2,1],[2,0,1],[1,2,0],[2,1,0]];
+  for(const p of P){const o={dx:d[p[0]],dy:d[p[1]],dz:d[p[2]]},k=o.dx+'|'+o.dy+'|'+o.dz;if(!seen[k]){seen[k]=1;out.push(o)}}
+  return out;
+}
+function usable(c){const L=c.L-c.clr,W=c.W-c.clr,H=c.H-c.clr;return {L,W,H,dh:Math.min(H,c.doorH-c.clr),zone:(c.zone>0&&c.doorH-c.clr<H&&c.zone<L)?c.zone:0}}
+function passesDoor(t,c){const dw=c.doorW-c.clr,dh=c.doorH-c.clr;return orients(t).some(o=>o.dy<=dw+EPS&&o.dz<=dh+EPS)}
+function init(c){
+  const u=usable(c),sp=[];
+  if(u.zone){sp.push({x:0,y:0,z:0,lx:u.L-u.zone,ly:u.W,lz:u.H,ow:null});sp.push({x:u.L-u.zone,y:0,z:0,lx:u.zone,ly:u.W,lz:u.dh,ow:null})}
+  else sp.push({x:0,y:0,z:0,lx:u.L,ly:u.W,lz:u.H,ow:null});
+  return {sp,blocks:[],kg:0,n:{},u};
+}
+// Best block of carton t (at most n cartons) in free space p. score = value per unit of slab consumed ('fill') or raw value ('big').
+function block(p,t,n,rule,X){
+  let best=null;const v=t.l*t.w*t.h,uv=X.unit(t);
+  for(const o of t._or){
+    const nx=Math.floor(p.lx/o.dx+EPS),ny=Math.floor(p.ly/o.dy+EPS);let nz=Math.floor(p.lz/o.dz+EPS);
+    if(t.maxLayers>0)nz=Math.min(nz,t.maxLayers);
+    if(!nx||!ny||!nz)continue;
+    let kx,ky,kz;const wall=ny*nz;
+    if(n>=wall){kx=Math.min(nx,Math.floor(n/wall));ky=ny;kz=nz}
+    else if(n>=nz){kx=1;ky=Math.floor(n/nz);kz=nz}
+    else{kx=1;ky=1;kz=n}
+    const cnt=kx*ky*kz,val=cnt*uv,fill=cnt*v/(kx*o.dx*p.ly*p.lz);
+    let sc=rule==='big'?val:val/(kx*o.dx*p.ly*p.lz);
+    if(X.noise)sc*=1+X.noise*(X.rnd()-0.5);
+    if(!best||sc>best.sc+EPS||(Math.abs(sc-best.sc)<=EPS&&fill>best.fill))best={o,kx,ky,kz,cnt,sc,fill};
+  }
+  return best;
+}
+function commit(s,i,t,b,X){
+  const p=s.sp[i],bx=b.kx*b.o.dx,by=b.ky*b.o.dy,bz=b.kz*b.o.dz;
+  s.blocks.push({t:t.id,x:p.x,y:p.y,z:p.z,bx,by,bz,kx:b.kx,ky:b.ky,kz:b.kz,o:b.o,cnt:b.cnt,kg:b.cnt*(t.kg||0)});
+  s.kg+=b.cnt*(t.kg||0);s.n[t.id]=(s.n[t.id]||0)+b.cnt;
+  const own=X.mode==='simple'?t.id:p.ow;
+  const r=[{x:p.x+bx,y:p.y,z:p.z,lx:p.lx-bx,ly:p.ly,lz:p.lz,ow:p.ow},{x:p.x,y:p.y+by,z:p.z,lx:bx,ly:p.ly-by,lz:p.lz,ow:own}];
+  if(!(t.maxLayers>0))r.push({x:p.x,y:p.y,z:p.z+bz,lx:bx,ly:by,lz:p.lz-bz,ow:own});
+  s.sp.splice(i,1,...r.filter(q=>q.lx>=X.minDim-EPS&&q.ly>=X.minDim-EPS&&q.lz>=X.minDim-EPS));
+}
+const ok=(p,t,mode)=>mode!=='simple'||p.ow==null||p.ow===t.id;
+function packReq(s,t,n,rule,X){
+  while(n>0){
+    s.sp.sort(X.sort);let done=false;
+    for(let i=0;i<s.sp.length;i++){const p=s.sp[i];if(!ok(p,t,X.mode))continue;const b=block(p,t,n,rule,X);if(b){commit(s,i,t,b,X);n-=b.cnt;done=true;break}}
+    if(!done)break;
+  }
+}
+// Joint optimisation of extra cartons: fill free spaces front-to-door, picking in each space the carton/orientation with the best value density.
+// The payload limit is a hard constraint here for every carton with a known weight.
+function fillExtras(s,types,stock,c,rule,X){
+  const left=()=>c.payload>0?c.payload-s.kg:Infinity;
+  for(let guard=0;guard<5000;guard++){
+    s.sp.sort(X.sort);let done=false;
+    for(let i=0;i<s.sp.length&&!done;i++){
+      const p=s.sp[i];let best=null,bt=null;
+      for(const t of types){
+        let n=stock[t.id];if(!(n>0)||!ok(p,t,X.mode))continue;
+        if(t.kg>0)n=Math.min(n,Math.floor(left()/t.kg+EPS));if(n<=0)continue;
+        const b=block(p,t,n,rule,X);if(b&&(!best||b.sc>best.sc+EPS)){best=b;bt=t}
+      }
+      if(best){commit(s,i,bt,best,X);stock[bt.id]-=best.cnt;done=true}
+      else{s.sp.splice(i,1);i--}
+    }
+    if(!done)break;
+  }
+}
+function perms(a){if(a.length<=1)return[a];const r=[];a.forEach((v,i)=>{for(const p of perms(a.slice(0,i).concat(a.slice(i+1))))r.push([v].concat(p))});return r}
+function rng(seed){seed=seed>>>0||1;return()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}}
+function cogOf(s,byId){
+  const wKnown=s.blocks.length&&s.blocks.every(b=>byId[b.t].kg>0);
+  let m=0,x=0,y=0;
+  for(const b of s.blocks){const t=byId[b.t],mm=wKnown?b.kg:b.cnt*t.l*t.w*t.h;m+=mm;x+=mm*(b.x+b.bx/2);y+=mm*(b.y+b.by/2)}
+  if(!m)return null;return {dx:x/m-s.u.L/2,dy:y/m-s.u.W/2,proxy:!wKnown};
+}
+const RULES=[['fill','fill'],['big','fill'],['fill','big'],['big','big']];
+// One candidate layout, fully determined by its parameters (so it can be rebuilt exactly).
+function build(c,P,ctx){
+  const X={mode:P.mode,sort:SORT[P.space],noise:P.seed?0.12:0,rnd:rng(P.seed*7919+P.oi*104729+P.ri*13+(P.mode==='simple'?5:0)),minDim:ctx.minDim,unit:ctx.unit};
+  const s=init(c),[r1,r2]=RULES[P.ri];
+  for(const t of ctx.orders[P.oi])packReq(s,t,t.min,r1,X);
+  const stock={};ctx.ext.forEach(t=>stock[t.id]=t.extra);
+  if(ctx.ext.length)fillExtras(s,ctx.ext,stock,c,r2,X);
+  return s;
+}
+function summarise(c,s,ctx){
+  let short=0,val=0,vol=0;for(const t of ctx.req)short+=Math.max(0,t.min-(s.n[t.id]||0));
+  for(const t of ctx.types){const n=s.n[t.id]||0;val+=n*ctx.unit(t);vol+=n*t.l*t.w*t.h}
+  const g=cogOf(s,ctx.byId);
+  const cs=g?Math.abs(g.dx)/Math.max(c.cogLim,1)+Math.abs(g.dy)/Math.max(0.05*c.W,1):0;
+  const pOk=!(c.payload>0)||s.kg<=c.payload+0.5;
+  const cOk=!g||g.proxy||(Math.abs(g.dx)<=c.cogLim+EPS&&Math.abs(g.dy)<=0.05*c.W+EPS);
+  return {short,val,vol,cs,g,nb:s.blocks.length,kg:s.kg,pOk,cOk};
+}
+function solve(c,rawTypes,opt){
+  opt=opt||{};const objective=OBJECTIVES[opt.objective]?opt.objective:'volume',depth=DEPTHS[opt.depth]?opt.depth:'quick',D=DEPTHS[depth];
+  const unit=OBJECTIVES[objective].unit,t0=Date.now(),budget=opt.budgetMs||D.budget;
+  const types=rawTypes.filter(t=>t.l>0&&t.w>0&&t.h>0&&passesDoor(t,c)).map(t=>Object.assign({},t,{_or:orients(t)}));
+  const byId={};types.forEach(t=>byId[t.id]=t);
+  const minDim=Math.min(...types.flatMap(t=>[t.l,t.w,t.h]),1e9);
+  const req=types.filter(t=>t.min>0),ext=types.filter(t=>t.extra>0);
+  let orders;
+  if(req.length<=6)orders=perms(req);
+  else{const v=t=>t.l*t.w*t.h,by=f=>req.slice().sort(f);orders=[by((a,b)=>v(b)-v(a)),by((a,b)=>v(a)-v(b)),by((a,b)=>b.kg/v(b)-a.kg/v(a)),by((a,b)=>a.kg/v(a)-b.kg/v(b))];
+    const r=rng(7);for(let k=0;k<D.orders;k++){const a=req.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}orders.push(a)}}
+  if(!orders.length)orders=[[]];
+  const ctx={c,types,byId,req,ext,orders,minDim,unit};
+  const plan=[];
+  for(let seed=0;seed<=D.seeds;seed++)for(const space of D.space)for(let ri=0;ri<RULES.length;ri++)for(let oi=0;oi<orders.length;oi++)for(const mode of ['free','simple'])plan.push({seed,space,ri,oi,mode});
+  const cands=[];let lastP=0;
+  for(const P of plan){
+    if(Date.now()-t0>budget&&cands.length)break;
+    const s=build(c,P,ctx);cands.push(Object.assign({P},summarise(c,s,ctx)));
+    if(opt.onProgress&&Date.now()-lastP>250){lastP=Date.now();opt.onProgress(Math.min(cands.length/plan.length,(Date.now()-t0)/budget))}
+  }
+  // Feasibility tiers first: minimum quantities, then payload, then centre of gravity (when weights are known).
+  const tier=k=>[k.short,k.pOk?0:1,k.cOk?0:1];
+  const cmpT=(a,b)=>{const x=tier(a),y=tier(b);return x[0]-y[0]||x[1]-y[1]||x[2]-y[2]};
+  const top=cands.reduce((a,k)=>cmpT(k,a)<0?k:a,cands[0]);
+  const pool=cands.filter(k=>cmpT(k,top)===0),bestVal=Math.max(...pool.map(k=>k.val));
+  const picks={
+    density:pool.slice().sort((a,b)=>b.val-a.val||a.cs-b.cs||a.nb-b.nb)[0],
+    balanced:pool.filter(k=>k.val>=bestVal*0.98-EPS).sort((a,b)=>Math.round(a.cs*10)-Math.round(b.cs*10)||b.val-a.val)[0],
+    simple:pool.filter(k=>k.val>=bestVal*0.98-EPS).sort((a,b)=>a.nb-b.nb||b.val-a.val)[0]};
+  const excluded=rawTypes.filter(t=>t.l>0&&t.w>0&&t.h>0&&!passesDoor(t,c)).map(t=>t.id);
+  const results={};
+  for(const k in picks){const p=picks[k],s=build(c,p.P,ctx);
+    results[k]={state:s,n:s.n,short:p.short,val:p.val,vol:p.vol,cog:p.g,blocks:p.nb,kg:p.kg,pOk:p.pOk,cOk:p.cOk,strategy:k,objective,excluded}}
+  return {results,tried:cands.length,total:plan.length,ms:Date.now()-t0,depth,objective};
+}
+// Independent check of a finished layout.
+function validate(c,rawTypes,res){
+  const u=usable(c),byId={},out=[];rawTypes.forEach(t=>byId[t.id]=t);
+  const B=res.state.blocks;let bound=0,over=0,stack=0,orient=0;
+  for(const b of B){
+    const lim=(u.zone&&b.x+b.bx>u.L-u.zone+EPS)?u.dh:u.H;
+    if(b.x<-EPS||b.y<-EPS||b.z<-EPS||b.x+b.bx>u.L+EPS||b.y+b.by>u.W+EPS||b.z+b.bz>lim+EPS)bound++;
+    const t=byId[b.t],d=[t.l,t.w,t.h].sort((a,b)=>a-b).join(),e=[b.o.dx,b.o.dy,b.o.dz].sort((a,b)=>a-b).join();
+    if(d!==e||(t.upright&&Math.abs(b.o.dz-t.h)>EPS))orient++;
+  }
+  for(let i=0;i<B.length;i++)for(let j=i+1;j<B.length;j++){const a=B[i],b=B[j];
+    if(a.x<b.x+b.bx-EPS&&b.x<a.x+a.bx-EPS&&a.y<b.y+b.by-EPS&&b.y<a.y+a.by-EPS&&a.z<b.z+b.bz-EPS&&b.z<a.z+a.bz-EPS)over++}
+  for(const a of B){const t=byId[a.t];if(!(t.maxLayers>0))continue;if(a.kz>t.maxLayers)stack++;
+    for(const b of B)if(b!==a&&b.z>=a.z+a.bz-EPS&&a.x<b.x+b.bx-EPS&&b.x<a.x+a.bx-EPS&&a.y<b.y+b.by-EPS&&b.y<a.y+a.by-EPS)stack++}
+  let qty=0;for(const t of rawTypes){const n=res.n[t.id]||0;if(n>(t.min||0)+(t.extra||0))qty++}
+  let minShort=0;for(const t of rawTypes)if((res.n[t.id]||0)<(t.min||0))minShort++;
+  out.push({k:'bounds',ok:!bound,msg:bound?bound+' block(s) outside the usable space':'All blocks inside the container walls and door-zone height'});
+  out.push({k:'overlap',ok:!over,msg:over?over+' overlapping block pair(s)':'No overlapping cartons ('+B.length+' blocks checked pairwise)'});
+  out.push({k:'orient',ok:!orient,msg:orient?orient+' block(s) with a wrong orientation':'Every carton placed in an allowed orientation'});
+  out.push({k:'stack',ok:!stack,msg:stack?stack+' stacking-limit violation(s)':'Stacking limits respected'});
+  out.push({k:'qty',ok:!qty,msg:qty?qty+' size(s) loaded beyond minimum + extra stock':'Loaded quantities within minimum + extra stock'});
+  out.push({k:'min',ok:!minShort,msg:minShort?minShort+' size(s) below the minimum required':'All minimum quantities loaded'});
+  return out;
+}
+return {solve,validate,passesDoor,usable,OBJECTIVES,STRATEGIES,DEPTHS};
+})();
+if(typeof module!=='undefined')module.exports=CLP;
+</script>
+<script>
+{
+const COL=['#1240e0','#e4572e','#17a398','#f2a541','#8e44ad','#c1121f','#2d6a4f','#6c757d','#d63384','#0aa2c0','#7a5c00','#5e60ce'];
+const PRE={u:{L:590,W:231.1,H:239,doorW:228.6,doorH:228,payload:28180,cogLim:60},
+ '20':{L:589.8,W:235.2,H:239.3,doorW:234,doorH:228,payload:28200,cogLim:60},
+ '40':{L:1203.2,W:235.2,H:239.3,doorW:234,doorH:228,payload:26700,cogLim:120},
+ hc:{L:1203.2,W:235.2,H:269.8,doorW:234,doorH:258.5,payload:26500,cogLim:120}};
+const SAMPLE=[[29,23,26.5,237],[33.5,28,19,293],[33.5,28,23,224],[29.5,20.5,16.5,150],[34,26,27.5,110],[43,33,32,208]];
+const fresh=()=>({v:2,sample:true,strategy:'density',objective:'volume',depth:'quick',c:Object.assign({},PRE.u,{clr:2,zone:30}),
+  t:SAMPLE.map((d,i)=>({id:'t'+i,name:d[0]+' × '+d[1]+' × '+d[2],l:d[0],w:d[1],h:d[2],kg:'',upright:false,maxLayers:'',min:d[3],extra:100}))});
+let S;try{S=JSON.parse(localStorage.getItem('clp2'))}catch(e){}
+if(!S||S.v!==2||!S.c||!Array.isArray(S.t))S=fresh();if(!S.depth)S.depth='quick';
+let nid=S.t.reduce((a,t)=>Math.max(a,+String(t.id).slice(1)||0),0)+1;
+const save=()=>{try{localStorage.setItem('clp2',JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('en-IN');
+const m3=v=>(v/1e6).toFixed(2)+' m³';
+const f1=n=>(Math.round(n*10)/10).toLocaleString('en-IN',{maximumFractionDigits:1});
+const colOf=id=>COL[Math.max(0,S.t.findIndex(t=>t.id===id))%COL.length];
+const nameOf=id=>{const t=S.t.find(q=>q.id===id);return t?(t.name||'Carton'):''};
+const HS={density:'Fills the most space. Small cartons may be tucked into gaps, so there are more blocks to load.',balanced:'Stays within 2% of the best fill, and keeps the centre of gravity closest to the middle.',simple:'Keeps each size together in fewer blocks, for faster loading. May give up a little space (up to 2%).'};
+const HD={quick:'Every loading order with four block rules. About a second.',extended:'Adds a second space-filling rule and randomised restarts. A few seconds.',deep:'Many more randomised restarts. Can take up to 30 seconds on large problems.'};
+const HO={volume:'Loads the largest total volume of cargo (default).',count:'Loads the most cartons, so smaller cartons are favoured.'};
+
+/* ---------- inputs ---------- */
+const SET=[['L','Inside length (cm)',1],['W','Inside width (cm)',1],['H','Inside height (cm)',1],['doorW','Door width (cm)',1],['doorH','Door height (cm)',1],['payload','Max cargo (kg)',2],['clr','Clearance (cm)',0],['zone','Door zone depth (cm)',0],['cogLim','Centre of gravity limit (cm)',1]];
+function buildSet(){const box=$('set');box.innerHTML='';
+  for(const [k,lab] of SET){const l=document.createElement('label');l.textContent=lab;const i=document.createElement('input');i.type='number';i.step='any';i.min='0';i.inputMode='decimal';i.id='c_'+k;i.value=S.c[k];
+    i.addEventListener('input',()=>{S.c[k]=i.value;go()});l.appendChild(i);box.appendChild(l)}}
+document.querySelectorAll('[data-p]').forEach(b=>b.addEventListener('click',()=>{Object.assign(S.c,PRE[b.dataset.p]);buildSet();go()}));
+function seg(id,key,hint,H){const el=$(id);el.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',S[key]===b.dataset.v);
+  b.onclick=()=>{S[key]=b.dataset.v;seg(id,key,hint,H);if(key==='strategy'){save();if(RR&&!pending){R=RR.results[S.strategy];render()}else go()}else go()}});$(hint).textContent=H[S[key]]}
+const COLS=[['name','Carton name','text'],['l','Length cm','number'],['w','Width cm','number'],['h','Height cm','number'],['kg','kg / carton','number'],['upright','This side up','checkbox'],['maxLayers','Max stack','number'],['min','Minimum required','number'],['extra','Extra stock available','number']];
+function buildTable(){const tb=$('cart').tBodies[0];tb.innerHTML='';
+  S.t.forEach((t,ix)=>{const tr=document.createElement('tr');
+    const sw=document.createElement('td');const s=document.createElement('span');s.className='sw';s.style.background=COL[ix%COL.length];sw.appendChild(s);tr.appendChild(sw);
+    for(const [k,lab,type] of COLS){const td=document.createElement('td');td.dataset.l=lab;if(k==='name')td.className='nm';
+      const i=document.createElement('input');i.type=type;i.setAttribute('aria-label',lab+' for row '+(ix+1));i.id='i_'+t.id+'_'+k;
+      if(type==='number'){i.step=(k==='min'||k==='extra'||k==='maxLayers')?'1':'any';i.min='0';i.inputMode='decimal'}
+      if(k==='min'||k==='extra')i.className='q';if(k==='maxLayers')i.placeholder='any';if(k==='kg')i.placeholder='?';if(k==='extra')i.placeholder='0';if(k==='min')i.placeholder='0';
+      if(type==='checkbox')i.checked=!!t[k];else i.value=t[k];
+      i.addEventListener(type==='checkbox'?'change':'input',()=>{t[k]=type==='checkbox'?i.checked:i.value;S.sample=false;go()});
+      td.appendChild(i);tr.appendChild(td)}
+    const r=document.createElement('td');r.className='res';r.id='r_'+t.id;r.dataset.l='Optimised load';tr.appendChild(r);
+    const a=document.createElement('td');const xb=document.createElement('button');xb.textContent='✕';xb.setAttribute('aria-label','Remove row '+(ix+1));
+    xb.addEventListener('click',()=>{S.t.splice(ix,1);S.sample=false;buildTable();go()});a.appendChild(xb);tr.appendChild(a);tb.appendChild(tr)});
+  $('sampleNote').hidden=!S.sample;}
+$('add').onclick=()=>{S.t.push({id:'t'+(nid++),name:'New carton',l:'',w:'',h:'',kg:'',upright:false,maxLayers:'',min:'',extra:''});S.sample=false;buildTable();go()};
+$('clrX').onclick=()=>{S.t.forEach(t=>t.extra=0);S.sample=false;buildTable();go()};
+$('clrM').onclick=()=>{S.t.forEach(t=>t.min=0);S.sample=false;buildTable();go()};
+$('reset').onclick=()=>{S=fresh();refreshAll()};
+function refreshAll(){buildSet();buildTable();seg('segS','strategy','hintS',HS);seg('segO','objective','hintO',HO);seg('segD','depth','hintD',HD);go()}
+
+/* ---------- validation of inputs ---------- */
+function parse(){const err=[];const bad=(id,msg)=>{const e=$(id);if(e)e.setAttribute('aria-invalid','true');err.push(msg)};
+  document.querySelectorAll('[aria-invalid]').forEach(e=>e.removeAttribute('aria-invalid'));
+  const nb=v=>{if(v===''||v==null)return null;const n=Number(v);return isFinite(n)?n:NaN};
+  const C={};for(const [k,lab,pos] of SET){const n=nb(S.c[k]);C[k]=n==null?0:n;
+    if(pos===2){C.payloadKnown=n!=null&&n>0;if(n!=null&&(isNaN(n)||!(n>0)))bad('c_'+k,lab+' must be greater than 0, or left blank if unknown.');continue}
+    if(isNaN(n)||n<0||(pos&&!(n>0)))bad('c_'+k,lab+' must be '+(pos?'greater than 0':'0 or more')+'.')}
+  if(!C.payloadKnown)C.payload=0;
+  if(C.clr*2>=Math.min(C.L,C.W,C.H))bad('c_clr','Clearance is too large for the container.');
+  if(C.zone>=C.L&&C.L>0)bad('c_zone','Door zone must be shorter than the container.');
+  if(C.doorW>C.W+0.01||C.doorH>C.H+0.01)err.push('Door opening is larger than the inside of the container. Check the door figures.');
+  const T=[];S.t.forEach((t,ix)=>{const r='Row '+(ix+1)+' ('+(t.name||'Carton')+'): ';let okRow=true;
+    const o={id:t.id,name:t.name||'Carton',upright:!!t.upright};
+    for(const k of ['l','w','h']){const n=nb(t[k]);if(n==null||isNaN(n)||!(n>0)){bad('i_'+t.id+'_'+k,r+'length, width and height must be greater than 0.');okRow=false}o[k]=n}
+    const kg=nb(t.kg);if(kg!=null&&(isNaN(kg)||kg<0)){bad('i_'+t.id+'_kg',r+'kg must be 0 or more.');okRow=false}o.kg=kg>0?kg:0;
+    for(const k of ['maxLayers','min','extra']){const n=nb(t[k]);if(n!=null&&(isNaN(n)||n<0||n!==Math.floor(n)||(k==='maxLayers'&&n<1))){bad('i_'+t.id+'_'+k,r+(k==='maxLayers'?'max stack must be a whole number of 1 or more.':'quantities must be whole numbers, 0 or more.'));okRow=false}o[k]=n>0?n:0}
+    o.ok=okRow;T.push(o)});
+  const ul=$('inErr');ul.innerHTML='';[...new Set(err)].forEach(m=>{const li=document.createElement('li');li.textContent=m;ul.appendChild(li)});
+  return {C,T,cOk:!err.some(m=>!m.startsWith('Row')&&!m.startsWith('Door opening'))};
+}
+
+/* ---------- search (Web Worker, with in-page fallback) ---------- */
+let worker=null,busy=false,reqId=0,timer,P,R=null,RR=null,pending=false;
+const wsrc=$('eng').textContent+'\nonmessage=e=>{const d=e.data;let r=null,err=null;try{d.o.onProgress=f=>postMessage({id:d.id,progress:f});r=CLP.solve(d.c,d.t,d.o)}catch(x){err=String(x)}postMessage({id:d.id,r,err})};';
+function mkWorker(){try{worker=new Worker(URL.createObjectURL(new Blob([wsrc],{type:'text/javascript'})));
+  worker.onmessage=e=>{const d=e.data;if(d.id!==reqId)return;
+    if(d.progress!=null){$('status').innerHTML='<b>Searching… '+Math.round(100*d.progress)+'%</b> ('+CLP.DEPTHS[S.depth].label.toLowerCase()+' search)';return}
+    busy=false;if(d.err){$('status').textContent='Search error: '+d.err;return}done(d.r)};
+  worker.onerror=()=>{worker=null;busy=false;go()}}catch(e){worker=null}}
+mkWorker();
+function go(){save();reqId++;if(worker&&busy){worker.terminate();busy=false;mkWorker()}setPending(true);$('status').innerHTML='<b>Inputs changed…</b>';clearTimeout(timer);timer=setTimeout(run,180)}
+function setPending(on){pending=on;document.body.classList.toggle('pend',on);['copy','showTxt'].forEach(id=>$(id).disabled=on);
+  if(on){$('planTxt').style.display='none';$('planTxt').value='';$('showTxt').textContent='Show as text'}}
+function done(r){RR=r;R=r.results[S.strategy];setPending(false);render()}
+function run(){P=parse();$('hintS').textContent=HS[S.strategy];$('hintO').textContent=HO[S.objective];$('hintD').textContent=HD[S.depth];
+  const use=P.T.filter(t=>t.ok&&(t.min>0||t.extra>0));
+  if(!P.cOk){reqId++;RR=null;R=null;setPending(false);render();return}
+  $('status').innerHTML='<b>Searching…</b>';const msg={id:++reqId,c:P.C,t:use,o:{objective:S.objective,depth:S.depth}};const tag=reqId;
+  if(worker){if(busy){worker.terminate();mkWorker()}busy=true;worker.postMessage(msg)}
+  else setTimeout(()=>{if(msg.id===reqId)done(CLP.solve(msg.c,msg.t,msg.o))},0);}
+
+/* ---------- output ---------- */
+function li(ul,cls,txt){const l=document.createElement('li');if(cls)l.className=cls;l.textContent=txt;ul.appendChild(l)}
+function badge(id,cls,head,txt){const b=$(id);b.className='badge '+cls;b.firstChild.textContent=head;b.lastChild.textContent=txt}
+function render(){
+  const C=P.C,T=P.T,byId={};T.forEach(t=>byId[t.id]=t);
+  const cv=C.L*C.W*C.H||1;
+  const gU=$('cGeo'),oU=$('cOp');gU.innerHTML='';oU.innerHTML='';
+  if(!R){$('status').textContent='Fix the highlighted inputs to run the search.';['kUtil','kTot','kExtra','kOcc','kRem','kBlk','kLen','kKg','kCog'].forEach(k=>$(k).textContent='–');
+    badge('bGeo','bad','Geometric: not checked','Container settings are invalid.');badge('bOp','bad','Basic operational checks: not run','');$('seq').tBodies[0].innerHTML='';$('cmp').tBodies[0].innerHTML='';draw();return}
+  const n=R.n,used=T.filter(t=>t.ok&&(t.min>0||t.extra>0));
+  let tot=0,extra=0,short=[],reqKg=0;
+  for(const t of T){const cell=$('r_'+t.id);if(!cell)continue;cell.className='res';
+    if(!t.ok){cell.innerHTML='<small>check inputs</small>';continue}
+    if(R.excluded.includes(t.id)){cell.className='res bad';cell.innerHTML='<b>0</b><small>too big for the door</small>';continue}
+    const k=n[t.id]||0,x=Math.max(0,k-t.min);tot+=k;extra+=x;reqKg+=t.min*t.kg;
+    if(k<t.min){short.push(t);cell.className='res bad';cell.innerHTML='<b>'+fmt(k)+'</b><small>'+fmt(t.min-k)+' short of minimum</small>'}
+    else{if(x>0)cell.className='res plus';cell.innerHTML='<b>'+fmt(k)+'</b><small>'+(t.min||t.extra?fmt(t.min)+' min + '+fmt(x)+' extra':'not loading')+'</small>'}}
+  const fr=R.state.blocks.reduce((a,b)=>Math.max(a,b.x+b.bx),0),util=R.vol/cv;
+  $('kUtil').textContent=(100*util).toFixed(1)+'%';$('mUtil').style.width=Math.min(100,100*util)+'%';
+  $('kTot').textContent=fmt(tot);$('kExtra').textContent='+'+fmt(extra);$('kOcc').textContent=m3(R.vol);$('kRem').textContent=m3(Math.max(0,cv-R.vol));
+  $('kBlk').textContent=fmt(R.blocks);$('kLen').textContent=fmt(fr)+' / '+fmt(C.L)+' cm';
+  const loaded=used.filter(t=>(n[t.id]||0)>0),noKg=loaded.filter(t=>!(t.kg>0));
+  if(loaded.length&&!noKg.length){$('kKg').textContent=(R.kg/1000).toFixed(1)+' / '+(C.payloadKnown?(C.payload/1000).toFixed(1)+' t':'? t');$('mKg').style.width=C.payloadKnown?Math.min(100,100*R.kg/C.payload)+'%':'0'}
+  else{$('kKg').textContent='–';$('mKg').style.width='0'}
+  const g=R.cog;if(g){const d=Math.round(g.dx);$('kCog').textContent=d===0?'0 cm':Math.abs(d)+' cm '+(d>0?'to door':'to front');$('kCogS').textContent='centre of gravity offset'+(g.proxy?' (estimated from volume)':'')}else $('kCog').textContent='–';
+  $('status').innerHTML='<b>Best feasible arrangement found</b> ('+CLP.DEPTHS[RR.depth].label.toLowerCase()+' search: '+fmt(RR.tried)+(RR.tried<RR.total?' of '+fmt(RR.total):'')+' layouts in '+(RR.ms/1000).toFixed(1)+' s). It is not a proven optimum.';
+  const GE=geoEval(C,T,R),OE=opEval(C,T,R);
+  GE.items.forEach(([c,m])=>li(gU,c,m));OE.items.forEach(([c,m])=>li(oU,c,m));
+  badge('bGeo',GE.ok?'ok':'bad',GE.ok?'Geometrically feasible':'Not geometrically feasible',GE.ok?'All cartons fit with no overlaps.':'See the feasibility checks below.');
+  const op=OE.status;
+  badge('bOp',op,op==='ok'?'Basic operational checks passed':op==='bad'?'Basic operational checks failed':'Basic operational checks incomplete',op==='ok'?'Payload, balance and door. Axle, floor, crush and securing not modelled.':op==='bad'?'See the feasibility checks below.':'Enter the missing carton weights or max cargo to complete them.');
+  // legend
+  const lg=$('legend');lg.innerHTML='';loaded.forEach(t=>{const s=document.createElement('span');const w=document.createElement('span');w.className='sw';w.style.background=colOf(t.id);s.append(w,document.createTextNode(' '+t.name+' ('+fmt(n[t.id])+')'));lg.appendChild(s)});
+  seq();draw();cmpTable(C,T);
+}
+
+/* ---------- checks shared by the main view, the comparison table and the copied plan ---------- */
+function geoEval(C,T,r){const used=T.filter(t=>t.ok&&(t.min>0||t.extra>0)),items=[];let ok=true;
+  for(const v of CLP.validate(C,used,r)){if(!v.ok)ok=false;items.push([v.ok?'':'bad',(v.ok?'✓ ':'✗ ')+v.msg])}
+  for(const t of T)if(!t.ok){ok=false;items.push(['bad','✗ '+t.name+' has invalid inputs and was left out of the plan.'])}
+  for(const t of used)if(!r.excluded.includes(t.id)&&(r.n[t.id]||0)<t.min){ok=false;items.push(['bad','✗ '+t.name+': only '+fmt(r.n[t.id]||0)+' of the '+fmt(t.min)+' required fit.'])}
+  for(const id of r.excluded){const t=T.find(q=>q.id===id);if(t&&t.min>0){ok=false;items.push(['bad','✗ '+t.name+': the '+fmt(t.min)+' required cartons cannot pass the door.'])}}
+  return {ok,items}}
+function weightInfo(T,r){const loaded=T.filter(t=>t.ok&&(r.n[t.id]||0)>0),noKg=loaded.filter(t=>!(t.kg>0));
+  let reqKg=0;for(const t of T)if(t.ok&&!r.excluded.includes(t.id))reqKg+=t.min*t.kg;
+  return {loaded,noKg,known:r.kg,reqKg,complete:loaded.length>0&&!noKg.length}}
+function opEval(C,T,r){const items=[];let status='ok';const flag=(c,m)=>{items.push([c,(c==='bad'?'✗ ':c==='unk'?'? ':'✓ ')+m]);if(c==='bad')status='bad';else if(c==='unk'&&status!=='bad')status='unk'};
+  const W=weightInfo(T,r),lim=C.payload;
+  for(const id of r.excluded)flag('bad',nameOf(id)+' cannot pass through the door opening, so it was left out.');
+  if(!r.excluded.length)flag('ok','Every carton size passes through the door opening.');
+  if(!C.payloadKnown)flag('unk','Max cargo (payload) not entered, so no weight limit was applied or checked.'+(W.known>0?' Known cargo weight: '+fmt(W.known)+' kg.':''));
+  else{
+    if(W.reqKg>lim+0.5)flag('bad','The minimum quantities alone weigh at least '+fmt(W.reqKg)+' kg, over the '+fmt(lim)+' kg limit.');
+    else if(W.known>lim+0.5)flag('bad','Known cargo weight '+fmt(W.known)+' kg is over the '+fmt(lim)+' kg limit'+(W.noKg.length?', even before counting the cartons with unknown weight.':'.'));
+    if(W.noKg.length)flag('unk','Weight unknown for: '+W.noKg.map(t=>t.name).join(', ')+'. The payload check is incomplete'+(W.known>0?' (known weight so far: '+fmt(W.known)+' kg)':'')+'.');
+    else if(W.loaded.length&&!(W.known>lim+0.5))flag('ok','Cargo weight '+fmt(W.known)+' kg is within the '+fmt(lim)+' kg limit'+(W.known>lim*0.97?' (extra cartons were limited by weight)':'')+'.');}
+  const g=r.cog;
+  if(g){const c1=Math.abs(g.dx)<=C.cogLim,c2=Math.abs(g.dy)<=0.05*C.W;
+    flag(g.proxy?'unk':(c1?'ok':'bad'),'Centre of gravity '+Math.abs(Math.round(g.dx))+' cm from the middle lengthwise (limit '+fmt(C.cogLim)+' cm)'+(g.proxy?', estimated from volume because weights are missing.':'.'));
+    flag(g.proxy?'unk':(c2?'ok':'bad'),'Sideways offset '+Math.abs(Math.round(g.dy))+' cm (limit '+fmt(0.05*C.W)+' cm).')}
+  if(!geoEval(C,T,r).ok&&status==='ok')status='bad';
+  return {status,items,W}}
+function posTxt(b){const o=(P.C.clr||0)/2;return f1(b.x+o)+'–'+f1(b.x+b.bx+o)+' · '+f1(b.y+o)+' cm from left wall'+(b.z>0.05?' · base '+f1(b.z)+' cm above floor':' · on floor')}
+function seq(){const tb=$('seq').tBodies[0];tb.innerHTML='';
+  const bl=R.state.blocks.slice().sort((a,b)=>a.x-b.x||a.z-b.z||a.y-b.y);
+  if(!bl.length){tb.innerHTML='<tr><td colspan="6">Enter minimum quantities or extra stock to build a plan.</td></tr>';return}
+  bl.forEach((b,i)=>{const tr=document.createElement('tr');
+    [i+1,null,posTxt(b),b.kx+' × '+b.ky+' × '+b.kz,b.o.dx+' × '+b.o.dy+' × '+b.o.dz,fmt(b.cnt)].forEach((v,j)=>{const td=document.createElement('td');if(j===0||j===5)td.className='n';
+      if(j===1){const s=document.createElement('span');s.className='sw';s.style.background=colOf(b.t);s.style.marginRight='6px';td.append(s,document.createTextNode(nameOf(b.t)))}else td.textContent=v;tr.appendChild(td)});tb.appendChild(tr)});}
+function planText(){if(!R)return '';const C=P.C,cv=C.L*C.W*C.H,L=[];
+  L.push('CONTAINER LOADING PLAN');L.push('Container (inside): '+C.L+' × '+C.W+' × '+C.H+' cm · door '+C.doorW+' × '+C.doorH+' cm · max cargo '+(C.payloadKnown?fmt(C.payload)+' kg':'not entered'));
+  L.push('Strategy: '+CLP.STRATEGIES[R.strategy]+' · optimised for '+CLP.OBJECTIVES[R.objective].label.toLowerCase()+' · '+CLP.DEPTHS[RR.depth].label.toLowerCase()+' search · clearance '+C.clr+' cm · door zone '+C.zone+' cm');
+  L.push('Volume utilisation: '+(100*R.vol/cv).toFixed(1)+'% · occupied '+m3(R.vol)+' · remaining '+m3(cv-R.vol)+' · '+R.blocks+' blocks');
+  const bt=id=>$(id).firstChild.textContent+': '+$(id).lastChild.textContent;L.push(bt('bGeo'));L.push(bt('bOp'));L.push('');
+  L.push('QUANTITIES');for(const t of P.T){const k=R.n[t.id]||0;if(!t.ok||(!t.min&&!t.extra))continue;L.push('- '+t.name+' cm: '+fmt(k)+' (min '+fmt(t.min)+' + '+fmt(Math.max(0,k-t.min))+' extra)')}
+  {const W=weightInfo(P.T,R),tn=Object.values(R.n).reduce((x,y)=>x+y,0);L.push('Total: '+fmt(tn)+' cartons, '+(W.complete?'weight '+fmt(W.known)+' kg':W.known>0?'known weight '+fmt(W.known)+' kg (excludes '+W.noKg.map(t=>t.name).join(', ')+', weight unknown)':'weight unknown'));}L.push('');
+  L.push('Positions: lengthwise from the front wall and sideways from the left wall (both include half the clearance); heights from the container floor. Vertical clearance is left at the top.');L.push('');
+  L.push('SEQUENCE (front wall → door; positions in cm)');
+  R.state.blocks.slice().sort((a,b)=>a.x-b.x||a.z-b.z||a.y-b.y).forEach((b,i)=>L.push((i+1)+'. '+nameOf(b.t)+' – '+b.cnt+(b.cnt===1?' carton, ':' cartons, ')+b.kx+' deep × '+b.ky+' across × '+b.kz+' high, placed '+b.o.dx+'×'+b.o.dy+'×'+b.o.dz+' – at '+posTxt(b)));
+  L.push('');L.push('Best feasible arrangement found by the planner. It is not a proven optimum. Axle loads, floor loading, crush strength and securing are not modelled.');return L.join('\n')}
+$('copy').onclick=async()=>{if(pending||!R)return;const t=planText(),b=$('copy');try{await navigator.clipboard.writeText(t);b.textContent='Copied ✓'}catch(e){const a=$('planTxt');a.value=t;a.style.display='block';a.select();b.textContent='Select and copy the text below'}setTimeout(()=>b.textContent='Copy loading plan',2500)};
+$('showTxt').onclick=()=>{if(pending||!R)return;const a=$('planTxt');const on=a.style.display!=='block';a.value=planText();a.style.display=on?'block':'none';$('showTxt').textContent=on?'Hide text':'Show as text'};
+
+/* ---------- drawing ---------- */
+function view(svgId,figId,sortKey,hDim,isSide){const s=$(svgId),f=$(figId),Wd=f.clientWidth,C=P&&P.C;if(!Wd||!C||!(C.L>0)||!(hDim>0)){s.innerHTML='';return}
+  const pd=4,k=Math.min((Wd-2*pd)/C.L,260/hDim),cl=C.clr/2;f.style.minHeight=Math.max(60,hDim*k+2*pd)+'px';
+  let h='<rect x="'+pd+'" y="'+pd+'" width="'+(C.L*k).toFixed(1)+'" height="'+(hDim*k).toFixed(1)+'" fill="var(--zone)" stroke="var(--ink)" stroke-width="1.5"/>';
+  if(isSide&&C.zone>0&&C.doorH<C.H){const dz=Math.min(C.zone,C.L);h+='<rect x="'+(pd+(C.L-dz)*k).toFixed(1)+'" y="'+pd+'" width="'+(dz*k).toFixed(1)+'" height="'+((C.H-C.doorH)*k).toFixed(1)+'" fill="var(--line)"/>'}
+  if(R){for(const b of R.state.blocks.slice().sort(sortKey)){const x=pd+(b.x+cl)*k,len=b.bx*k,hv=(isSide?b.bz:b.by)*k,yy=isSide?pd+(hDim-b.z-b.bz)*k:pd+(b.y+cl)*k,c=colOf(b.t),nx=b.kx,ny=isSide?b.kz:b.ky;
+    h+='<rect x="'+x.toFixed(1)+'" y="'+yy.toFixed(1)+'" width="'+len.toFixed(1)+'" height="'+hv.toFixed(1)+'" fill="'+c+'" fill-opacity=".85" stroke="'+c+'"/>';
+    if(len/nx>4)for(let i=1;i<nx;i++){const xx=(x+len*i/nx).toFixed(1);h+='<line x1="'+xx+'" x2="'+xx+'" y1="'+yy.toFixed(1)+'" y2="'+(yy+hv).toFixed(1)+'" stroke="#fff" stroke-opacity=".5" stroke-width=".6"/>'}
+    if(hv/ny>4)for(let i=1;i<ny;i++){const y2=(yy+hv*i/ny).toFixed(1);h+='<line x1="'+x.toFixed(1)+'" x2="'+(x+len).toFixed(1)+'" y1="'+y2+'" y2="'+y2+'" stroke="#fff" stroke-opacity=".5" stroke-width=".6"/>'}}}
+  h+='<line x1="'+(pd+C.L*k).toFixed(1)+'" x2="'+(pd+C.L*k).toFixed(1)+'" y1="'+pd+'" y2="'+(pd+hDim*k).toFixed(1)+'" stroke="var(--co)" stroke-width="4"/>';s.innerHTML=h}
+function draw(){if(!P)return;const C=P.C;view('sSide','side',(a,b)=>b.y-a.y,C.H,true);view('sPlan','plan',(a,b)=>a.z-b.z,C.W,false);
+  $('dimS').textContent=fmt(C.L)+' × '+fmt(C.H)+' cm';$('dimT').textContent=fmt(C.L)+' × '+fmt(C.W)+' cm'}
+const ro=new ResizeObserver(()=>draw());ro.observe($('side'));
+
+function cmpTable(C,T){const tb=$('cmp').tBodies[0];tb.innerHTML='';if(!RR)return;const cv=C.L*C.W*C.H||1;
+  for(const k of ['density','balanced','simple']){const r=RR.results[k];if(!r)continue;
+    let tot=0,ex=0;for(const t of T){const n=r.n[t.id]||0;tot+=n;ex+=Math.max(0,n-(t.min||0))}
+    const fr=r.state.blocks.reduce((a,b)=>Math.max(a,b.x+b.bx),0),g=r.cog;
+    const GE=geoEval(C,T,r),OE=opEval(C,T,r),nBad=GE.items.filter(x=>x[0]==='bad').length;
+    const geo=GE.ok?'<span class="ok-t">✓ geometric</span>':'<span class="bad-t">✗ geometric ('+nBad+' issue'+(nBad>1?'s':'')+')</span>';
+    const op=OE.status==='ok'?'<span class="ok-t">✓ basic ops</span>':OE.status==='bad'?'<span class="bad-t">✗ basic ops</span>':'<span class="unk-t">? basic ops incomplete</span>';
+    const tr=document.createElement('tr');if(k===S.strategy)tr.className='on';
+    tr.innerHTML='<td><b></b></td><td class="n">'+fmt(tot)+'</td><td class="n">+'+fmt(ex)+'</td><td class="n"><b>'+(100*r.vol/cv).toFixed(2)+'%</b></td><td class="n">'+r.blocks+'</td><td class="n">'+f1(fr)+' cm</td><td class="n">'+(g?Math.abs(Math.round(g.dx))+' cm'+(g.proxy?'*':''):'–')+'</td><td>'+geo+' · '+op+'</td><td></td>';
+    tr.firstChild.firstChild.textContent=CLP.STRATEGIES[k];
+    const b=document.createElement('button');b.textContent=k===S.strategy?'Showing':'Show this';b.disabled=k===S.strategy;
+    b.onclick=()=>{S.strategy=k;seg('segS','strategy','hintS',HS);save();R=RR.results[k];render()};tr.lastChild.appendChild(b);tb.appendChild(tr)}
+  const g=RR.results.density&&RR.results.density.cog;if(g&&g.proxy){const tr=document.createElement('tr');tr.innerHTML='<td colspan="9" style="font-size:13px;color:var(--mute)">* estimated from carton volume because some weights are missing</td>';tb.appendChild(tr)}}
+
+/* ---------- saved shipments ---------- */
+const SK='clp2_saved';
+const getSaved=()=>{try{const v=JSON.parse(localStorage.getItem(SK));return Array.isArray(v)?v:[]}catch(e){return[]}};
+const putSaved=v=>{try{localStorage.setItem(SK,JSON.stringify(v));return true}catch(e){return false}};
+const snap=()=>({app:'container-load-planner',v:2,c:S.c,t:S.t,strategy:S.strategy,objective:S.objective,depth:S.depth});
+function msg(t,bad){const m=$('saveMsg');m.textContent=t;m.style.color=bad?'var(--bad)':'var(--ok)'}
+function listSaved(sel){const l=$('svList'),v=getSaved();l.innerHTML='';
+  if(!v.length){const o=document.createElement('option');o.textContent='No saved shipments yet';o.value='';l.appendChild(o);return}
+  v.forEach((s,i)=>{const o=document.createElement('option');o.value=i;o.textContent=s.name+' · '+s.date;l.appendChild(o)});if(sel!=null)l.value=sel}
+// Strict check of a shipment file before anything is applied; returns a clean copy or throws a readable message.
+function checkSnap(d){const E=m=>{throw new Error(m)};
+  if(!d||typeof d!=='object'||Array.isArray(d))E('It is not a shipment saved by this planner.');
+  if(d.app!=null&&d.app!=='container-load-planner')E('It was saved by a different application.');
+  if(!d.c||typeof d.c!=='object')E('The container settings are missing.');
+  if(!Array.isArray(d.t)||!d.t.length)E('The carton list is missing or empty.');
+  if(d.t.length>100)E('It has more than 100 carton sizes.');
+  const num=(v,lab,o)=>{if(v===''||v==null){if(o.blank)return '';E(lab+' is missing.')}const n=Number(v);
+    if(!isFinite(n))E(lab+' is not a number.');if(o.pos&&!(n>0))E(lab+' must be greater than 0.');if(n<0)E(lab+' cannot be negative.');
+    if(o.int&&n!==Math.floor(n))E(lab+' must be a whole number.');if(o.max&&n>o.max)E(lab+' is unrealistically large.');return n};
+  const c={};
+  for(const [k,lab] of [['L','Inside length'],['W','Inside width'],['H','Inside height'],['doorW','Door width'],['doorH','Door height'],['cogLim','Centre of gravity limit']])c[k]=num(d.c[k],lab,{pos:1,max:5000});
+  c.payload=num(d.c.payload,'Max cargo',{blank:1,max:1e6});if(c.payload===0)E('Max cargo must be greater than 0, or blank if unknown.');
+  c.clr=num(d.c.clr,'Clearance',{max:100});c.zone=num(d.c.zone,'Door zone depth',{max:5000});
+  if(c.clr*2>=Math.min(c.L,c.W,c.H))E('Clearance is too large for the container.');if(c.zone>=c.L)E('Door zone must be shorter than the container.');
+  const t=d.t.map((r,i)=>{const p='Carton '+(i+1);if(!r||typeof r!=='object')E(p+' is not valid.');
+    const name=String(r.name==null?'':r.name).slice(0,80);
+    return {id:'t'+i,name,l:num(r.l,p+' length',{pos:1,max:2000}),w:num(r.w,p+' width',{pos:1,max:2000}),h:num(r.h,p+' height',{pos:1,max:2000}),
+      kg:num(r.kg,p+' weight',{blank:1,max:50000}),upright:r.upright===true,maxLayers:(r.maxLayers===''||r.maxLayers==null)?'':num(r.maxLayers,p+' max stack',{pos:1,int:1,max:1000}),
+      min:num(r.min,p+' minimum',{blank:1,int:1,max:1e6}),extra:num(r.extra,p+' extra stock',{blank:1,int:1,max:1e6})}});
+  const pick=(v,ok,def)=>ok.includes(v)?v:def;
+  return {c,t,strategy:pick(d.strategy,['density','balanced','simple'],'density'),objective:pick(d.objective,['volume','count'],'volume'),depth:pick(d.depth,['quick','extended','deep'],'quick')}}
+function applySnap(d,label){let x;try{x=checkSnap(d)}catch(e){msg('Could not load '+label+': '+e.message,true);return false}
+  S=Object.assign(fresh(),x,{sample:false});nid=S.t.length;refreshAll();msg('Loaded '+label+'.');return true}
+$('svSave').onclick=()=>{const name=$('svName').value.trim();if(!name){msg('Type a name for this shipment first.',true);$('svName').focus();return}
+  const v=getSaved(),d=new Date(),date=d.getDate()+' '+d.toLocaleString('en-GB',{month:'short'})+' '+d.getFullYear()+' '+d.toTimeString().slice(0,5);
+  const i=v.findIndex(s=>s.name===name),rec={name,date,data:snap()};if(i>=0)v[i]=rec;else v.push(rec);
+  if(putSaved(v)){listSaved(i>=0?i:v.length-1);msg((i>=0?'Updated ':'Saved ')+'“'+name+'”.')}else msg('This browser blocked saving. Use Download or Copy instead.',true)};
+$('svLoad').onclick=()=>{const v=getSaved(),i=+$('svList').value;if(!v[i])return msg('Nothing selected.',true);if(applySnap(v[i].data,'“'+v[i].name+'”'))$('svName').value=v[i].name};
+$('svDel').onclick=()=>{const v=getSaved(),i=+$('svList').value;if(!v[i])return;const really=$('svDel').dataset.arm==='1';
+  if(!really){$('svDel').dataset.arm='1';$('svDel').textContent='Confirm delete';setTimeout(()=>{$('svDel').dataset.arm='';$('svDel').textContent='Delete'},3000);return}
+  const nm=v[i].name;v.splice(i,1);putSaved(v);listSaved();$('svDel').dataset.arm='';$('svDel').textContent='Delete';msg('Deleted “'+nm+'”.')};
+const fileName=()=>(($('svName').value.trim()||'shipment').replace(/[^A-Za-z0-9 _.-]+/g,'').trim()||'shipment')+'.json';
+$('exDl').onclick=()=>{try{const u=URL.createObjectURL(new Blob([JSON.stringify(snap(),null,1)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download=fileName();document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);msg('Download started. If nothing downloads here, use Copy as text instead.')}catch(e){msg('Downloads are blocked here. Use Copy as text instead.',true)}};
+$('exCopy').onclick=async()=>{const t=JSON.stringify(snap());try{await navigator.clipboard.writeText(t);msg('Shipment copied as text. Paste it into a note or message to keep it.')}catch(e){const a=$('ioTxt');a.style.display='block';a.value=t;a.select();msg('Select the text below and copy it.')}};
+$('imFileBtn').onclick=()=>$('imFile').click();
+$('imFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();if(f.size>500000){msg('That file is too large to be a shipment.',true);e.target.value='';return}rd.onload=()=>{let d;try{d=JSON.parse(rd.result)}catch(x){msg('That file is not valid shipment text.',true);return}applySnap(d,'“'+f.name+'”')};rd.readAsText(f);e.target.value=''};
+$('imPaste').onclick=()=>{const a=$('ioTxt');if(a.style.display!=='block'||!a.value.trim()){a.style.display='block';a.value='';a.placeholder='Paste the shipment text here, then press Import again';a.focus();$('imPaste').textContent='Import pasted text';return}
+  if(a.value.length>500000){msg('The pasted text is too large to be a shipment.',true);return}let d;try{d=JSON.parse(a.value)}catch(x){msg('The pasted text is not valid shipment text.',true);return}if(applySnap(d,'pasted shipment')){a.style.display='none';a.value='';$('imPaste').textContent='Paste text to import'}};
+listSaved();
+refreshAll();
+}
+</script></body></html>
